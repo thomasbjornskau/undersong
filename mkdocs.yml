@@ -1,0 +1,44 @@
+site_name: Undersong
+site_description: Resonance-Augmented Writing. You write the melody, the machine sings the undersong.
+site_url: https://thomasbjornskau.github.io/undersong/
+repo_url: https://github.com/thomasbjornskau/undersong
+repo_name: undersong
+copyright: Undersong · RAW · Thomas Bjørnskau · 2026
+
+theme:
+  name: material
+  custom_dir: overrides
+  language: en
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.top
+  palette:
+    scheme: default
+    primary: custom
+    accent: custom
+  icon:
+    logo: material/music-clef-treble
+
+nav:
+  - Write: index.md
+  - The idea: idea.md
+  - RAW: raw.md
+  - Local model: model.md
+  - Understemmer (norsk): understemmer.md
+
+extra_css:
+  - assets/css/undersong.css
+
+extra_javascript:
+  - path: assets/js/undersong.js
+    type: module
+
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - tables
+  - admonition
+  - footnotes
+  - toc:
+      permalink: false
