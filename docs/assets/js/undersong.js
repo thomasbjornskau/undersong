@@ -22,6 +22,7 @@ function main() {
     engine: 'simple', model: 'Qwen3-0.6B', lang: 'en', restraint: 'medium',
     ollamaUrl: 'http://localhost:11434', ollamaModel: 'qwen3:1.7b', autoload: false,
   }, store.get(SETS, {}));
+  settings.sources = Object.assign({ wikipedia: true, wikiquote: true, openlibrary: true, crossref: true, snl: true }, settings.sources || {});
   const saveSettings = () => store.set(SETS, settings);
 
   const newBar = () => ({ id: uid(), started: now(), voice: '', listening: null, resonance: [] });
@@ -67,9 +68,11 @@ function main() {
       <div><label for="s-model">local model</label>
         <select id="s-model">${Object.entries(MODELS).map(([k, m]) => `<option value="${k}">${m.label}</option>`).join('')}</select>
         <p>Downloaded once, then cached by the browser. Needs Chrome or Edge with WebGPU.</p></div>
-      <div><label for="s-lang">sources from Wikipedia in</label>
+      <div><label for="s-lang">language of the sources</label>
         <select id="s-lang">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
         <p>The only thing that leaves your browser is the search words.</p></div>
+      <div><label>the Resonance listens to</label><div id="s-sources"></div>
+        <p>Store norske leksikon is used when the language is Norwegian.</p></div>
       <div><label for="s-restraint">restraint</label>
         <select id="s-restraint"><option value="eager">eager · listens often</option><option value="medium">medium</option><option value="sparing">sparing · mostly rests</option></select>
         <p>How much the Listening needs before it says anything.</p></div>
@@ -248,37 +251,119 @@ Never copy the example. /no_think`;
       source: `Wikipedia (${lang})`,
     }));
   }
-  const stem = w => w.toLowerCase().slice(0, Math.max(4, Math.min(6, w.length - 1)));
+  const stem = w => w.toLowerCase().slice(0, 5);   // think, thinking, thinker all meet
   function nameMatches(name, title) {
     const t = title.toLowerCase();
     const parts = name.toLowerCase().split(/[\s.,()-]+/).filter(p => p.length >= 3);
     return parts.length > 0 && parts.filter(p => t.includes(p)).length >= Math.ceil(parts.length / 2);
   }
 
-  // combinations count: a source must touch at least two of the writer's own words
+  // ---------------- more voices: four further open sources ----------------
+  const SOURCES = {
+    wikipedia: { label: 'Wikipedia', kind: 'encyclopedia' },
+    wikiquote: { label: 'Wikiquote', kind: 'quote' },
+    openlibrary: { label: 'Open Library', kind: 'book' },
+    crossref: { label: 'Crossref', kind: 'research' },
+    snl: { label: 'Store norske leksikon', kind: 'encyclopedia', norwegianOnly: true },
+  };
+  const health = {};   // source -> 'answered' | 'did not answer'
+  function withTimeout(p, ms = 7000) {
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  }
+  async function getJSON(url) {
+    const r = await withTimeout(fetch(url));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  const short = (s, n = 6) => { const w = String(s).split(/\s+/); return w.length <= n ? s : w.slice(0, n).join(' ') + ' …'; };
+
+  async function fromWikiquote(q, lang) {
+    const j = await getJSON(`https://${lang}.wikiquote.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=4&srprop=snippet&format=json&origin=*`);
+    return ((j.query && j.query.search) || []).map(x => ({
+      kind: 'quote', title: x.title, lift: x.title,
+      snippet: trimTo(decode(x.snippet.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim(), 170),
+      url: `https://${lang}.wikiquote.org/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`, source: `Wikiquote (${lang})`,
+    }));
+  }
+  async function fromOpenLibrary(q) {
+    const j = await getJSON(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=5&fields=key,title,author_name,first_publish_year`);
+    return (j.docs || []).filter(d => d.title).map(d => {
+      const who = (d.author_name || [])[0] || '';
+      return { kind: 'book', title: d.title, lift: short(d.title),
+        snippet: [who, d.first_publish_year].filter(Boolean).join(', '),
+        url: `https://openlibrary.org${d.key}`, source: 'Open Library' };
+    });
+  }
+  async function fromCrossref(q) {
+    const j = await getJSON(`https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=5&select=DOI,title,author,issued,container-title`);
+    return ((j.message && j.message.items) || []).filter(x => x.title && x.title[0]).map(x => {
+      const a = (x.author || [])[0], year = x.issued && x.issued['date-parts'] && x.issued['date-parts'][0][0];
+      const who = a ? (a.family || a.name || '') : '';
+      return { kind: 'research', title: decode(x.title[0].replace(/<[^>]+>/g, '')), lift: who ? `${who}${year ? ' (' + year + ')' : ''}` : short(x.title[0]),
+        snippet: [who + ((x.author || []).length > 1 ? ' et al.' : ''), year, (x['container-title'] || [])[0]].filter(Boolean).join(', '),
+        url: `https://doi.org/${x.DOI}`, source: 'Crossref' };
+    });
+  }
+  async function fromSNL(q) {
+    const j = await getJSON(`https://snl.no/api/v1/search?query=${encodeURIComponent(q)}&limit=4`);
+    return (Array.isArray(j) ? j : (j.results || [])).map(x => {
+      const title = x.headword || x.title || '';
+      const text = x.first_two_sentences || decode(String(x.snippet || '').replace(/<[^>]+>/g, ''));
+      return { kind: 'encyclopedia', title, lift: title, snippet: trimTo(String(text).replace(/\s+/g, ' ').trim(), 170),
+        url: x.article_url || x.permalink || `https://snl.no/${encodeURIComponent(title.replace(/ /g, '_'))}`, source: 'Store norske leksikon' };
+    }).filter(x => x.title);
+  }
+  async function fromWikipedia(q, lang) {
+    return (await wiki(q, lang, 5)).map(x => ({ ...x, kind: 'encyclopedia', lift: x.title.replace(/\s*\(.*?\)\s*$/, '') }));
+  }
+  function activeSources(lang) {
+    return Object.keys(SOURCES).filter(k => settings.sources[k] && (!SOURCES[k].norwegianOnly || ['no', 'nn'].includes(lang)));
+  }
+
+  // combinations count: a source must touch the writer's own words
   async function resonate(l, text, lang) {
     const offered = new Set(score.bars.flatMap(b => b.resonance.map(r => r.title)));
     const stems = [...new Set(contentWords(text).map(stem))];
-    const need = Math.min(2, stems.length);
+    const qs = l.queries;
+    const jobs = [];
+    const add = (src, fn) => jobs.push(fn().then(items => { health[src] = 'answered'; return items.map(x => ({ ...x, src })); }, e => { console.warn(src, e); health[src] = 'did not answer'; return []; }));
+    for (const src of activeSources(lang)) {
+      if (src === 'wikipedia') qs.forEach(q => add(src, () => fromWikipedia(q, lang)));
+      if (src === 'wikiquote') qs.slice(0, 2).forEach(q => add(src, () => fromWikiquote(q, lang)));
+      if (src === 'openlibrary') qs.slice(0, 1).forEach(q => add(src, () => fromOpenLibrary(q)));
+      if (src === 'crossref') qs.slice(0, 1).forEach(q => add(src, () => fromCrossref(q)));
+      if (src === 'snl') qs.slice(0, 2).forEach(q => add(src, () => fromSNL(q)));
+    }
+    const all = (await Promise.all(jobs)).flat();
+    renderHealth();
+    // score every candidate by how many of the writer's words it touches
     const cand = new Map();
-    for (const q of l.queries) {
-      for (const x of await wiki(q, lang, 5)) {
-        if (offered.has(x.title)) continue;
-        const hay = (x.title + ' ' + x.snippet).toLowerCase();
-        const hits = stems.filter(s => hay.includes(s)).length;
-        const titleHits = stems.filter(s => x.title.toLowerCase().includes(s)).length;
-        const score_ = hits + 0.5 * titleHits;
-        const prev = cand.get(x.title);
-        if (hits >= need && (!prev || prev.score_ < score_)) cand.set(x.title, { ...x, score_, query: q });
-      }
+    for (const x of all) {
+      if (offered.has(x.title)) continue;
+      const hay = (x.title + ' ' + x.snippet).toLowerCase();
+      const hits = stems.filter(s => hay.includes(s)).length;
+      const titleHits = stems.filter(s => x.title.toLowerCase().includes(s)).length;
+      const need = x.kind === 'book' ? Math.min(1, stems.length) : Math.min(2, stems.length);   // book titles are short
+      if (hits < need) continue;
+      const sc = hits + 0.5 * titleHits;
+      const prev = cand.get(x.title);
+      if (!prev || prev.sc < sc) cand.set(x.title, { ...x, sc });
     }
-    const picks = [...cand.values()].sort((a, b) => b.score_ - a.score_).slice(0, 2).map(({ score_, ...x }) => ({ ...x, kind: 'source' }));
+    const ranked = [...cand.values()].sort((a, b) => b.sc - a.sc);
+    // one from each source first, so the Resonance has several voices; then the strongest
+    const picks = [];
+    for (const src of Object.keys(SOURCES)) { const best = ranked.find(x => x.src === src); if (best) picks.push(best); }
+    for (const x of ranked) { if (picks.length >= 4) break; if (!picks.includes(x)) picks.push(x); }
+    const out = picks.slice(0, 4).map(({ sc, src, ...x }) => x);
     for (const n of l.names) {
-      if (picks.length >= 3) break;
-      const r = (await wiki(n, lang, 1))[0];
-      if (r && !offered.has(r.title) && !picks.find(p => p.title === r.title) && nameMatches(n, r.title)) picks.push({ ...r, kind: 'source', named: true });
+      if (out.length >= 5) break;
+      try {
+        const r = (await wiki(n, lang, 1))[0];
+        if (r && !offered.has(r.title) && !out.find(p => p.title === r.title) && nameMatches(n, r.title))
+          out.push({ ...r, kind: 'encyclopedia', lift: r.title.replace(/\s*\(.*?\)\s*$/, ''), named: true });
+      } catch (e) { /* Wikipedia silent */ }
     }
-    return picks;
+    return out;
   }
 
   // ---------------- the listening loop ----------------
@@ -426,7 +511,7 @@ Never copy the example. /no_think`;
     const el = voiceEl(target.id);
     if (!range || !el.contains(range.startContainer)) { range = document.createRange(); range.selectNodeContents(el); range.collapse(false); }
 
-    const word = item.title.replace(/\s*\(.*?\)\s*$/, '');
+    const word = item.lift || item.title.replace(/\s*\(.*?\)\s*$/, '');
     const span = document.createElement('span');
     span.className = 'us-trace';
     span.textContent = word;
@@ -509,9 +594,10 @@ Never copy the example. /no_think`;
     el.innerHTML = '';
     bar.resonance.forEach(r => {
       const d = document.createElement('div');
-      d.className = `us-item ${r.status} ${r.kind === 'echo' ? 'us-echo' : ''}`; d.draggable = r.status !== 'lifted'; d.dataset.item = r.id;
+      d.className = `us-item ${r.status} us-${r.kind || 'encyclopedia'}${Date.now() - Date.parse(r.at || 0) < 1500 ? ' us-new' : ''}`; d.draggable = r.status !== 'lifted'; d.dataset.item = r.id;
       const meta = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source);
-      d.innerHTML = `<span class="us-src">${esc(r.title)}</span> <span class="us-snip">${esc(r.snippet)}</span>
+      const snip = r.kind === 'quote' ? `\u201C${esc(r.snippet)}\u201D` : esc(r.snippet);
+      d.innerHTML = `<span class="us-kind">${esc(r.kind === 'echo' ? 'counter-voice' : (r.kind || 'encyclopedia'))}</span><span class="us-src">${esc(r.title)}</span> <span class="us-snip">${snip}</span>
         <span class="us-meta">${meta}${r.named ? ' · named by the model, found on Wikipedia' : ''}</span>
         ${r.status === 'lifted' ? '' : '<button class="us-lift" title="Lift into the Voice where your cursor is">↑ lift</button>'}
         <span class="us-status-tag">${r.status}</span>`;
@@ -557,6 +643,13 @@ Never copy the example. /no_think`;
   });
   bind('#s-engine', 'engine'); bind('#s-model', 'model'); bind('#s-lang', 'lang'); bind('#s-restraint', 'restraint');
   bind('#s-ourl', 'ollamaUrl'); bind('#s-omodel', 'ollamaModel');
+  function renderHealth() {
+    const box = $('#s-sources'); if (!box) return;
+    box.innerHTML = Object.entries(SOURCES).map(([k, v]) => `<label class="us-check"><input type="checkbox" data-src="${k}" ${settings.sources[k] ? 'checked' : ''}> ${v.label}
+      <span class="us-health ${health[k] === 'answered' ? 'ok' : health[k] ? 'no' : ''}">${health[k] || ''}</span></label>`).join('');
+    box.querySelectorAll('input').forEach(i => i.addEventListener('change', e => { settings.sources[e.target.dataset.src] = e.target.checked; saveSettings(); }));
+  }
+  renderHealth();
   $('#us-set').addEventListener('click', () => $('#us-settings').classList.toggle('open'));
   $('#us-load').addEventListener('click', loadWebLLM);
 

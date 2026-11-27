@@ -21,7 +21,19 @@ The download happens once. After that, the browser keeps the model, and it loads
 
 ## Three kinds of resonance
 
-**Sources.** The Listening chooses phrases that stand together in your text, such as *writing as thinking*, never single words, and searches Wikipedia for each. A result is only offered if it touches at least two of your own words. The combination is the point.
+**Sources.** The Listening chooses phrases that stand together in your text, such as *writing as thinking*, never single words, and searches five open sources at once:
+
+| Source | Gives the Resonance |
+|---|---|
+| Wikipedia | Encyclopedia articles |
+| Wikiquote | Quotations with a named author |
+| Open Library | Books, with author and year |
+| Crossref | Research articles, with a DOI |
+| Store norske leksikon | Norwegian articles, when you write in Norwegian |
+
+A result is only offered if it touches at least two of your own words (one for a book title, since titles are short). The combination is the point. The Resonance first takes the best from each source, so that several kinds of voice are heard, and offers at most four per bar.
+
+Each source can be switched off under *settings*. There you also see whether each source answered last time. A source that does not answer is simply left out.
 
 **Names the model suggests.** A model may know that Kleist wrote about thoughts that form while speaking. But a model this small also invents. So every name it suggests is looked up, and it is only shown if Wikipedia has an article that matches. It is marked *named by the model, found on Wikipedia*.
 

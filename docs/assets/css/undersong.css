@@ -98,7 +98,8 @@ body, .md-typeset { font-family: var(--us-serif); }
 
 .us-res { padding: .5rem 0 0; min-height: 1.2em; }
 .us-item { position: relative; padding: .15rem 0 .35rem .9rem; margin-bottom: .2rem; font-size: 1.02rem; line-height: 1.35; cursor: grab;
-  border-left: 2px solid transparent; animation: us-in .8s ease both; }
+  border-left: 2px solid transparent; }
+.us-item.us-new { animation: us-in .8s ease both; }
 .us-item:active { cursor: grabbing; }
 .us-item .us-src { font-variant: small-caps; letter-spacing: .03em; }
 .us-item .us-snip { color: #333; }
@@ -136,3 +137,13 @@ body, .md-typeset { font-family: var(--us-serif); }
 .us-item.us-echo .us-src::before { content: "\2014\00a0"; color: var(--us-faint); }
 .us-item.us-echo .us-meta { font-style: italic; }
 .us-trace-echo { border-bottom-style: dotted; }
+
+/* several voices in the Resonance */
+.us-item .us-kind { display: inline-block; min-width: 0; font-size: .66rem; font-style: italic; color: var(--us-faint); margin-right: .5rem; letter-spacing: .02em; }
+.us-item.us-quote .us-snip { font-style: italic; }
+.us-item.us-book .us-src, .us-item.us-research .us-src { font-variant: normal; font-style: italic; letter-spacing: 0; }
+.us-check { display: block !important; font-style: normal !important; margin: .15rem 0 !important; color: var(--us-ink); }
+.us-check input { width: auto !important; margin-right: .35rem; vertical-align: -1px; }
+.us-health { font-size: .7rem; font-style: italic; margin-left: .3rem; }
+.us-health.ok { color: var(--us-grey); }
+.us-health.no { color: var(--us-red); }
