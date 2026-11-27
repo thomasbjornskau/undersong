@@ -19,9 +19,15 @@ The tool uses [WebLLM](https://github.com/mlc-ai/web-llm), which runs open model
 
 The download happens once. After that, the browser keeps the model, and it loads in seconds.
 
-## Why the sources come from Wikipedia
+## Three kinds of resonance
 
-A model this small would invent sources if it were asked for them. So it is never asked. The Listening only decides *whether* something is worth looking up and *what* to search for. The Resonance then comes from Wikipedia's open search, with the article title and a link. That is how ground rule 4 holds: every item has a source you can open.
+**Sources.** The Listening chooses phrases that stand together in your text, such as *writing as thinking*, never single words, and searches Wikipedia for each. A result is only offered if it touches at least two of your own words. The combination is the point.
+
+**Names the model suggests.** A model may know that Kleist wrote about thoughts that form while speaking. But a model this small also invents. So every name it suggests is looked up, and it is only shown if Wikipedia has an article that matches. It is marked *named by the model, found on Wikipedia*.
+
+**The model's own words.** With a model loaded, the Resonance can also carry a counter-voice: one short sentence that offers a question or another angle. It contains no facts, no quotes and no names, and it is always marked *the model's own words, unverified*. If you lift it, only its key words come up, with a dotted trace instead of a solid one, so you can always tell a borrowed source from a borrowed thought.
+
+That is how ground rule 4 holds: everything in the Resonance either has a source you can open, or says plainly that it is the model speaking.
 
 ## Ollama
 

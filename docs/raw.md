@@ -25,6 +25,8 @@ A draft vocabulary and set of ground rules for writing tools in which the machin
 | restraint | How much the Listening needs before it speaks |
 | voice-only fallback | What a reader without Undersong sees: the Voice alone |
 
+**Kinds of item in the Resonance:** *source* (with a link), or *echo* (the model's own words, marked as such). A lifted echo leaves a dotted trace.
+
 **Status of an item in the Resonance:** *offered* → *lifted*, or *offered* → *untouched*.
 
 ## Ground rules

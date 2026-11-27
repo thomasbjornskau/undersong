@@ -90,35 +90,98 @@ function main() {
     'said says asked once also even still really maybe perhaps ' +
     'og i jeg det at en et den til er som på de med han av ikke der så var meg seg men ett har om vi min mitt ha hadde hun nå over da ved fra du ut sin dem oss opp man kan hans hvor eller hva skal selv sjøl her alle vil bli ble blitt kunne inn når være kom noen noe ville dere deg deres kun ja etter ned skulle denne for hvis dette mot vært hvem disse hver hvordan også bare mer mye').split(' '));
 
-  function simpleListen(text) {
-    const caps = [], plain = [];
+  // tokens of a passage: words in order, with sentence breaks as null
+  function tokens(text) {
+    const out = [];
     text.split(/(?<=[.!?:;])\s+|\n+/).forEach(sentence => {
-      const words = sentence.replace(/[^\p{L}\p{N}\s'\u2019-]/gu, ' ').split(/\s+/).filter(Boolean);
+      const words = sentence.replace(/[^\p{L}\p{N}\s'’-]/gu, ' ').split(/\s+/).filter(Boolean);
       words.forEach((w, i) => {
-        if (/['\u2019]/.test(w)) return;            // contractions are never the point
         const lw = w.toLowerCase();
-        if (STOP.has(lw) || w.length < 4) return;
-        if (i > 0 && /^\p{Lu}/u.test(w)) caps.push(w); else plain.push(lw);
+        const content = !/['’]/.test(w) && !STOP.has(lw) && w.length >= 4;
+        out.push({ w, lw, content, cap: content && i > 0 && /^\p{Lu}/u.test(w) });
       });
+      out.push(null);
     });
-    const ranked = [...new Set([...caps, ...plain.sort((a, b) => b.length - a.length)])];
-    const keys = ranked.slice(0, 3);
-    const lookup = caps.length > 0 || (keys[0] && keys[0].length >= 7);
-    return { essence: keys.length ? keys.join(' \u00b7 ') : 'listening', lookup: !!lookup, query: caps.length ? [...new Set(caps)].slice(0, 2).join(' ') : keys.join(' ') };
+    return out;
+  }
+  const contentWords = text => [...new Set(tokens(text).filter(t => t && t.content).map(t => t.lw))];
+
+  // phrases: runs of words that stand together in the text, a short joining word allowed
+  function phrases(text) {
+    const runs = []; let run = [], pend = null;
+    const flush = () => {
+      const c = run.filter(x => x.content);
+      if (c.length >= 2) runs.push({ text: run.slice(0, 5).map(x => x.w).join(' '), n: Math.min(c.length, 4), caps: c.some(x => x.cap) });
+      run = []; pend = null;
+    };
+    for (const t of tokens(text)) {
+      if (!t) { flush(); continue; }
+      if (t.content) { if (pend && run.length) run.push(pend); pend = null; run.push(t); }
+      else if (run.length && !pend && t.w.length <= 4) pend = t;
+      else flush();
+    }
+    flush();
+    return runs.sort((a, b) => (b.n + (b.caps ? 1 : 0)) - (a.n + (a.caps ? 1 : 0)));
   }
 
-  const PROMPT = lang => `You are the Listening in Undersong, a writing tool. You never write the writer's text and never suggest wording.
-Read the writer's latest passage. Reply with one JSON object and nothing else:
-{"essence": "<at most 6 words: what the writer is doing or thinking about>", "lookup": <true or false>, "query": "<2 to 5 words to search an encyclopedia, written in ${LANGS[lang]}>"}
-Set lookup to true only when a person, work, idea, place or fact could resonate with the passage. Otherwise false, and query empty. /no_think`;
+  // pairs of the writer's words that stand close (within six words), even with small words between
+  function nearPairs(text) {
+    const out = [];
+    const toks = tokens(text);
+    for (let i = 0; i < toks.length; i++) {
+      if (!toks[i] || !toks[i].content) continue;
+      for (let j = i + 2; j < Math.min(toks.length, i + 7); j++) {
+        if (!toks[j]) break;
+        if (!toks[j].content) continue;
+        const between = toks.slice(i + 1, j);
+        if (between.every(t => t && !t.content)) out.push({ text: `${toks[i].w} ${toks[j].w}`, score: toks[i].w.length + toks[j].w.length - 0.3 * (j - i) });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score).map(x => x.text);
+  }
 
-  function parseListen(raw) {
+  function simpleListen(text) {
+    const toks = tokens(text).filter(Boolean);
+    const caps = [...new Set(toks.filter(t => t.cap).map(t => t.w))];
+    const keys = [...new Set(toks.filter(t => t.content && !t.cap).map(t => t.lw))].sort((a, b) => b.length - a.length).slice(0, 3);
+    const runs = phrases(text).map(r => r.text);
+    const covered = runs.slice(0, 2).join(' ').toLowerCase();
+    const pairs = nearPairs(text).filter(p => !p.toLowerCase().split(' ').every(w => covered.includes(w)));
+    const queries = [...new Set([...runs.slice(0, 2), ...pairs.slice(0, 2)].filter(Boolean))].slice(0, 3);
+    const essence = runs[0] || [...caps, ...keys].slice(0, 3).join(' · ') || 'listening';
+    const lookup = queries.length > 0 || caps.length > 0;
+    return { essence, lookup, queries, names: caps.slice(0, 2), echo: null };
+  }
+
+  const PROMPT = lang => `You are the Listening in Undersong, a writing tool. You never write the writer's text.
+Read the latest passage. Reply with ONE JSON object and nothing else, with these keys:
+"essence": at most 6 words, what the writer is doing or thinking about.
+"lookup": true if something could resonate, else false.
+"queries": 1 to 3 encyclopedia searches in ${LANGS[lang]}. Each combines 2 to 4 words that belong together in the passage, a concept and never a single word.
+"names": 0 to 2 real people, works or ideas that resonate with the passage. Only names you are certain exist. Empty if unsure.
+"echo": {"text": one sentence of at most 25 words, in the passage's own language, offering a counter-voice, a question or another angle. No quotations, no facts, no names. "key": 1 to 3 words naming that angle}. Use empty strings if nothing is worth saying.
+Example passage: "The city felt different after the river was buried under the motorway."
+Example reply: {"essence":"a lost river, a changed city","lookup":true,"queries":["buried rivers cities","river under motorway"],"names":["Jane Jacobs"],"echo":{"text":"Is it the city that changed, or what you can no longer hear in it?","key":"the missing sound"}}
+Never copy the example. /no_think`;
+
+  const EXAMPLE_NAMES = ['jane jacobs'];
+  function parseListen(raw, text) {
     const txt = String(raw || '').replace(/<think>[\s\S]*?<\/think>/g, '');
     const m = txt.match(/\{[\s\S]*\}/);
     if (!m) return null;
     try {
       const j = JSON.parse(m[0]);
-      return { essence: String(j.essence || '').slice(0, 80) || 'listening', lookup: j.lookup === true || j.lookup === 'true', query: String(j.query || '').slice(0, 80) };
+      const arr = v => (Array.isArray(v) ? v : (v ? [v] : [])).map(s => String(s).trim().slice(0, 60)).filter(Boolean);
+      const low = text.toLowerCase();
+      const queries = arr(j.queries).concat(arr(j.query)).filter(q => q.split(/\s+/).length >= 2).slice(0, 3);
+      const names = arr(j.names).filter(n => !EXAMPLE_NAMES.includes(n.toLowerCase()) || low.includes(n.toLowerCase())).slice(0, 2);
+      let echo = null;
+      if (j.echo && typeof j.echo === 'object' && String(j.echo.text || '').trim().length > 8) {
+        echo = { text: String(j.echo.text).trim().slice(0, 220), key: String(j.echo.key || '').trim().slice(0, 40) };
+      } else if (typeof j.echo === 'string' && j.echo.trim().length > 8) echo = { text: j.echo.trim().slice(0, 220), key: '' };
+      if (echo && /example|city felt different/i.test(echo.text)) echo = null;
+      const lookup = (j.lookup === true || j.lookup === 'true') && (queries.length > 0 || names.length > 0);
+      return { essence: String(j.essence || '').slice(0, 80) || 'listening', lookup, queries, names, echo };
     } catch { return null; }
   }
 
@@ -141,21 +204,31 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
     mlcLoading = false; renderStatus();
   }
 
+  // a small model is better with phrases from the text itself: add them to its own queries
+  function withPhrases(l, text) {
+    const s = simpleListen(text);
+    l.queries = [...new Set([...(l.queries || []), ...s.queries])].slice(0, 3);
+    if (!l.lookup && (l.names.length || s.queries.length)) l.lookup = s.lookup;
+    return l;
+  }
+
   async function engineListen(text, context) {
     const lang = settings.lang;
     const user = (context ? `Earlier: ${context}\n\n` : '') + `Latest passage: ${text}`;
     if (settings.engine === 'webllm' && mlc) {
-      const r = await mlc.chat.completions.create({ messages: [{ role: 'system', content: PROMPT(lang) }, { role: 'user', content: user }], temperature: 0.2, max_tokens: 120 });
-      return { ...(parseListen(r.choices[0].message.content) || simpleListen(text)), by: settings.model };
+      const r = await mlc.chat.completions.create({ messages: [{ role: 'system', content: PROMPT(lang) }, { role: 'user', content: user }], temperature: 0.4, max_tokens: 240 });
+      const l = parseListen(r.choices[0].message.content, text);
+      return l ? { ...withPhrases(l, text), by: settings.model.replace('-', ' ') } : { ...simpleListen(text), by: 'simple' };
     }
     if (settings.engine === 'ollama') {
       try {
         const r = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: settings.ollamaModel, stream: false, format: 'json', options: { temperature: 0.2 },
+          body: JSON.stringify({ model: settings.ollamaModel, stream: false, format: 'json', options: { temperature: 0.4 },
             messages: [{ role: 'system', content: PROMPT(lang) }, { role: 'user', content: user }] }) });
         const j = await r.json();
-        return { ...(parseListen(j.message && j.message.content) || simpleListen(text)), by: 'ollama:' + settings.ollamaModel };
+        const l = parseListen(j.message && j.message.content, text);
+        if (l) return { ...withPhrases(l, text), by: settings.ollamaModel };
       } catch (e) { console.warn(e); setStatus('Ollama did not answer · simple listening for now'); }
     }
     return { ...simpleListen(text), by: 'simple' };
@@ -164,8 +237,8 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
   // ---------------- sources: the Resonance ----------------
   const decode = s => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
   const trimTo = (s, n) => s.length <= n ? s : s.slice(0, s.lastIndexOf(' ', n)) + ' …';
-  async function wiki(query, lang) {
-    const u = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=4&srprop=snippet&format=json&origin=*`;
+  async function wiki(query, lang, limit = 5) {
+    const u = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=${limit}&srprop=snippet&format=json&origin=*`;
     const r = await fetch(u);
     const j = await r.json();
     return ((j.query && j.query.search) || []).map(x => ({
@@ -174,6 +247,38 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
       url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`,
       source: `Wikipedia (${lang})`,
     }));
+  }
+  const stem = w => w.toLowerCase().slice(0, Math.max(4, Math.min(6, w.length - 1)));
+  function nameMatches(name, title) {
+    const t = title.toLowerCase();
+    const parts = name.toLowerCase().split(/[\s.,()-]+/).filter(p => p.length >= 3);
+    return parts.length > 0 && parts.filter(p => t.includes(p)).length >= Math.ceil(parts.length / 2);
+  }
+
+  // combinations count: a source must touch at least two of the writer's own words
+  async function resonate(l, text, lang) {
+    const offered = new Set(score.bars.flatMap(b => b.resonance.map(r => r.title)));
+    const stems = [...new Set(contentWords(text).map(stem))];
+    const need = Math.min(2, stems.length);
+    const cand = new Map();
+    for (const q of l.queries) {
+      for (const x of await wiki(q, lang, 5)) {
+        if (offered.has(x.title)) continue;
+        const hay = (x.title + ' ' + x.snippet).toLowerCase();
+        const hits = stems.filter(s => hay.includes(s)).length;
+        const titleHits = stems.filter(s => x.title.toLowerCase().includes(s)).length;
+        const score_ = hits + 0.5 * titleHits;
+        const prev = cand.get(x.title);
+        if (hits >= need && (!prev || prev.score_ < score_)) cand.set(x.title, { ...x, score_, query: q });
+      }
+    }
+    const picks = [...cand.values()].sort((a, b) => b.score_ - a.score_).slice(0, 2).map(({ score_, ...x }) => ({ ...x, kind: 'source' }));
+    for (const n of l.names) {
+      if (picks.length >= 3) break;
+      const r = (await wiki(n, lang, 1))[0];
+      if (r && !offered.has(r.title) && !picks.find(p => p.title === r.title) && nameMatches(n, r.title)) picks.push({ ...r, kind: 'source', named: true });
+    }
+    return picks;
   }
 
   // ---------------- the listening loop ----------------
@@ -202,15 +307,23 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
     const i = score.bars.indexOf(bar);
     const context = score.bars.slice(Math.max(0, i - 2), i).map(b => plain(b)).filter(Boolean).join(' ');
     const l = await engineListen(text, context);
-    bar.listening = { essence: l.essence, lookup: l.lookup && !!l.query, query: l.query, by: l.by, at: now() };
-    if (bar.listening.lookup) {
+    bar.listening = { essence: l.essence, lookup: !!l.lookup, queries: l.queries, names: l.names, by: l.by, at: now() };
+    let added = 0;
+    if (l.lookup) {
       try {
-        const offered = new Set(score.bars.flatMap(b => b.resonance.map(r => r.title)));
-        const found = (await wiki(l.query, settings.lang)).filter(x => !offered.has(x.title)).slice(0, 2);
+        const found = await resonate(l, text, settings.lang);
         found.forEach(x => bar.resonance.push({ id: uid(), ...x, status: 'offered', at: now() }));
-        if (!found.length && !bar.resonance.length) bar.listening.lookup = false;
+        added += found.length;
       } catch (e) { console.warn(e); setStatus('Wikipedia did not answer'); }
     }
+    if (l.echo) {
+      const echoes = bar.resonance.filter(r => r.kind === 'echo' && r.status === 'offered');
+      echoes.forEach(e => bar.resonance.splice(bar.resonance.indexOf(e), 1));   // one fresh echo per bar
+      bar.resonance.push({ id: uid(), kind: 'echo', title: l.echo.key || 'another angle', snippet: l.echo.text,
+        source: `${l.by} · the model's own words, unverified`, url: '', status: 'offered', at: now() });
+      added++;
+    }
+    if (!added && !bar.resonance.length) bar.listening.lookup = false;
     save(); renderListen(bar); renderRes(bar);
   }
 
@@ -223,7 +336,7 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
         else if (n.nodeName === 'BR') into.appendChild(document.createElement('br'));
         else if (n.nodeName === 'SPAN' && n.classList.contains('us-trace')) {
           const s = document.createElement('span');
-          s.className = 'us-trace';
+          s.className = n.classList.contains('us-trace-echo') ? 'us-trace us-trace-echo' : 'us-trace';
           ['data-item', 'data-src', 'data-url', 'title'].forEach(a => n.getAttribute(a) && s.setAttribute(a, n.getAttribute(a)));
           s.textContent = n.textContent; if (s.textContent) into.appendChild(s);
         } else if (n.nodeName === 'DIV' || n.nodeName === 'P') {
@@ -318,7 +431,10 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
     span.className = 'us-trace';
     span.textContent = word;
     span.dataset.item = item.id; span.dataset.src = item.source; span.dataset.url = item.url;
-    span.title = `Lifted from ${item.title} · ${item.source}. Rewrite around it. Alt-click removes the trace.`;
+    span.title = item.kind === 'echo'
+      ? `Lifted from the model's own words (unverified): \u201C${item.snippet}\u201D. Alt-click removes the trace.`
+      : `Lifted from ${item.title} · ${item.source}. Rewrite around it. Alt-click removes the trace.`;
+    if (item.kind === 'echo') span.classList.add('us-trace-echo');
     const before = range.startContainer.nodeType === 3 ? range.startContainer.nodeValue.slice(0, range.startOffset) : '';
     const frag = document.createDocumentFragment();
     if (before && !/\s$/.test(before)) frag.appendChild(document.createTextNode(' '));
@@ -384,7 +500,7 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
     const l = bar.listening;
     if (!l) { el.innerHTML = ''; return; }
     el.innerHTML = l.lookup
-      ? `${esc(l.essence)} · <span class="us-q">look up</span> ${esc(l.query)}`
+      ? `${esc(l.essence)} · <span class="us-q">look up</span> ${(l.queries || [l.query]).filter(Boolean).map(q => '\u201C' + esc(q) + '\u201D').join(' \u00b7 ')}${l.names && l.names.length ? ' · <span class="us-q">names</span> ' + l.names.map(esc).join(', ') : ''}`
       : `<span class="us-rest" title="a rest: nothing to add"></span>${esc(l.essence)}`;
     el.classList.add('fresh'); setTimeout(() => el.classList.remove('fresh'), 2500);
   }
@@ -393,9 +509,10 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
     el.innerHTML = '';
     bar.resonance.forEach(r => {
       const d = document.createElement('div');
-      d.className = `us-item ${r.status}`; d.draggable = r.status !== 'lifted'; d.dataset.item = r.id;
+      d.className = `us-item ${r.status} ${r.kind === 'echo' ? 'us-echo' : ''}`; d.draggable = r.status !== 'lifted'; d.dataset.item = r.id;
+      const meta = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source);
       d.innerHTML = `<span class="us-src">${esc(r.title)}</span> <span class="us-snip">${esc(r.snippet)}</span>
-        <span class="us-meta"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a></span>
+        <span class="us-meta">${meta}${r.named ? ' · named by the model, found on Wikipedia' : ''}</span>
         ${r.status === 'lifted' ? '' : '<button class="us-lift" title="Lift into the Voice where your cursor is">↑ lift</button>'}
         <span class="us-status-tag">${r.status}</span>`;
       d.addEventListener('dragstart', e => { e.dataTransfer.setData('text/undersong-item', r.id); e.dataTransfer.effectAllowed = 'copy'; });
@@ -452,7 +569,7 @@ Set lookup to true only when a person, work, idea, place or fact could resonate 
   $('#us-exp-md').addEventListener('click', () => {
     const text = score.bars.map(b => plain(b)).filter(Boolean).join('\n\n');
     const lifted = score.bars.flatMap(b => b.resonance.filter(r => r.status === 'lifted'));
-    const traces = lifted.length ? '\n\n---\n\nTraces\n\n' + lifted.map(r => `- ${r.title} · ${r.source} · ${r.url}`).join('\n') : '';
+    const traces = lifted.length ? '\n\n---\n\nTraces\n\n' + lifted.map(r => r.kind === 'echo' ? `- ${r.title} · ${r.source}: "${r.snippet}"` : `- ${r.title} · ${r.source} · ${r.url}`).join('\n') : '';
     download('undersong.md', text + traces + '\n', 'text/markdown');
   });
   $('#us-exp-json').addEventListener('click', () => {

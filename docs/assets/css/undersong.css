@@ -130,3 +130,9 @@ body, .md-typeset { font-family: var(--us-serif); }
 .us-page .md-content__inner > h1:first-child { display: none; }
 .md-typeset .us-hint kbd, .us-hint kbd { box-shadow: none; background: none; border: 1px solid var(--us-rule); border-radius: 2px; padding: 0 .3em; font-family: var(--us-serif); font-size: .72rem; color: var(--us-grey); }
 .md-typeset img[src$=".svg"] { margin: 1.4rem 0; }
+
+/* the model's own words: a counter-voice, clearly not a source */
+.us-item.us-echo .us-snip { font-style: italic; color: #444; }
+.us-item.us-echo .us-src::before { content: "\2014\00a0"; color: var(--us-faint); }
+.us-item.us-echo .us-meta { font-style: italic; }
+.us-trace-echo { border-bottom-style: dotted; }
